@@ -1104,22 +1104,24 @@ div.ol-ctx-menu-container li.ol-ctx-menu-submenu > .ol-ctx-menu-container {
   width: max-content;
   padding: 5px;
   transform: translateY(-50%);
-  background: #fff;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  background: transparent;
 }
 
 .mobile-menu-actions button {
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  background: #f8f9fa;
+  border: 0;
+  background: transparent;
   color: #222;
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
+}
+
+.mobile-menu-actions button span {
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 1);
 }
 
 .measurement-actions button {

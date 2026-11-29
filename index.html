@@ -106,8 +106,8 @@
 <div id="sidebar-toggle-control" class="ol-control mobile-sidebar-control">
   <button id="mobile-menu-btn" title="Menü öffnen" type="button" aria-expanded="false" aria-controls="mobile-menu-actions">☰</button>
   <div id="mobile-menu-actions" class="mobile-menu-actions" hidden>
-    <button id="open-photo-menu-btn" type="button">📷 Fotos</button>
-    <button id="open-measure-menu-btn" type="button">📐 Messen</button>
+    <button id="open-photo-menu-btn" type="button">📷 <span>Fotos</span></button>
+    <button id="open-measure-menu-btn" type="button">📐 <span>Messen</span></button>
   </div>
 </div>
 
@@ -180,15 +180,15 @@
     </div>
     <label class="measurement-support-option" for="show-measurement-support-points">
       <input id="show-measurement-support-points" type="checkbox">
-      Stützpunkte zeigen
+      Stützp. zeigen
     </label>
     <label class="measurement-support-option" for="show-measurement-segment-lengths">
       <input id="show-measurement-segment-lengths" type="checkbox">
-      Längen anzeigen
+      Längen zeigen
     </label>
     <p id="measurement-status" role="status" aria-live="polite">Wähle eine Messfunktion aus.</p>
     <div class="measurement-results">
-      <h4>Ergebnisse dieser Sitzung</h4>
+      <h4>Ergebnisse</h4>
       <ol id="measurement-results-list" aria-live="polite"></ol>
     </div>
   </div>

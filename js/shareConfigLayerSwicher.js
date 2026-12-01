@@ -1,14 +1,34 @@
 import Group from 'ol/layer/Group';
 import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
+import VectorLayer from 'ol/layer/Vector';
 import ImageWMS from 'ol/source/ImageWMS';
 import TileWMS from 'ol/source/TileWMS';
+import VectorSource from 'ol/source/Vector';
+import GeoJSON from 'ol/format/GeoJSON';
+import { Circle as CircleStyle, Fill, Stroke, Style } from 'ol/style';
 import { transform } from 'ol/proj';
 import { createWFSLayer } from './loadWfs.js';
 import { dgmGroup, domGroup } from './layers.js';
 import { createRasterLayerFromConfig, syncRestoredRasterLayers } from './dgmdom.js';
 
-function getLayerSourceConfig(layer) {
+function getLayerSourceConfig(layer, projection) {
+  if (layer.get('isUserGeoJSON') === true) {
+    const source = layer.getSource();
+    if (!source || typeof source.getFeatures !== 'function') {
+      throw new Error(`Die lokalen Features von "${layer.get('title') || layer.get('name') || 'Unbenannt'}" können nicht exportiert werden.`);
+    }
+
+    return {
+      type: 'USER_VECTOR',
+      dataProjection: 'EPSG:4326',
+      data: new GeoJSON().writeFeaturesObject(source.getFeatures(), {
+        featureProjection: projection,
+        dataProjection: 'EPSG:4326'
+      })
+    };
+  }
+
   const serviceConfig = layer.get('serviceConfig');
   if (serviceConfig &&
       ['WFS', 'DGM', 'DOM'].includes(serviceConfig.type)) {
@@ -50,7 +70,7 @@ function getLayerProperties(layer) {
   return properties;
 }
 
-function serializeLayer(layer) {
+function serializeLayer(layer, projection) {
   if (layer.get('displayInLayerSwitcher') === false) return null;
 
   const isGroup = typeof layer.getLayers === 'function';
@@ -68,13 +88,13 @@ function serializeLayer(layer) {
   if (isGroup) {
     serializedLayer.combine = layer.get('combine');
     serializedLayer.layers = layer.getLayers().getArray()
-      .map(serializeLayer)
+      .map(child => serializeLayer(child, projection))
       .filter(Boolean);
   } else {
     serializedLayer.layerClass = layer.constructor && layer.constructor.name
       ? layer.constructor.name
       : 'unknown';
-    serializedLayer.source = getLayerSourceConfig(layer);
+    serializedLayer.source = getLayerSourceConfig(layer, projection);
   }
 
   return serializedLayer;
@@ -85,17 +105,18 @@ export function createLayerSwitcherConfig(map) {
     throw new TypeError('Zum Exportieren wird eine gültige OpenLayers-Karte benötigt.');
   }
 
+  const projection = map.getView().getProjection().getCode();
   return {
     format: 'gb1-webmap-layer-switcher-config',
     version: 1,
     exportedAt: new Date().toISOString(),
     view: {
-      projection: map.getView().getProjection().getCode(),
+      projection,
       center: map.getView().getCenter(),
       zoom: map.getView().getZoom()
     },
     layers: map.getLayerGroup().getLayers().getArray()
-      .map(serializeLayer)
+      .map(layer => serializeLayer(layer, projection))
       .filter(Boolean)
   };
 }
@@ -207,6 +228,33 @@ function createServiceLayer(config) {
   return null;
 }
 
+function createUserVectorLayer(config, featureProjection) {
+  const sourceConfig = config.source;
+  if (!sourceConfig.data || !Array.isArray(sourceConfig.data.features)) {
+    throw new Error(`Die lokalen Features für "${config.title}" sind unvollständig.`);
+  }
+
+  const features = new GeoJSON().readFeatures(sourceConfig.data, {
+    dataProjection: sourceConfig.dataProjection || 'EPSG:4326',
+    featureProjection
+  });
+  const source = new VectorSource({ features });
+
+  return new VectorLayer({
+    source,
+    style: new Style({
+      image: new CircleStyle({
+        radius: 7,
+        fill: new Fill({ color: 'red' }),
+        stroke: new Stroke({ color: 'black', width: 2 })
+      }),
+      stroke: new Stroke({ color: 'red', width: 4 }),
+      fill: new Fill({ color: 'red' })
+    }),
+    properties: { isUserGeoJSON: true }
+  });
+}
+
 function applyLayerConfig(layer, config) {
   if (config.title) layer.set('title', config.title);
   Object.entries(config.properties || {}).forEach(([key, value]) => layer.set(key, value));
@@ -217,7 +265,7 @@ function applyLayerConfig(layer, config) {
   }
 }
 
-function restoreLayer(config, existingLayers, usedLayers) {
+function restoreLayer(config, existingLayers, usedLayers, featureProjection) {
   if (!config || (config.type !== 'group' && config.type !== 'layer')) {
     throw new Error('Die JSON-Datei enthält einen ungültigen Layer-Eintrag.');
   }
@@ -237,14 +285,16 @@ function restoreLayer(config, existingLayers, usedLayers) {
       throw new Error(`Die Gruppe "${config.title}" enthält keine gültige Layerliste.`);
     }
     const restoredChildren = config.layers
-      .map(child => restoreLayer(child, existingLayers, usedLayers))
+      .map(child => restoreLayer(child, existingLayers, usedLayers, featureProjection))
       .filter(layer => layer !== null);
     layer.getLayers().clear();
     layer.getLayers().extend(restoredChildren);
     return layer;
   }
 
-  layer = createServiceLayer(config);
+  layer = config.source && config.source.type === 'USER_VECTOR'
+    ? createUserVectorLayer(config, featureProjection)
+    : createServiceLayer(config);
   if (!layer) {
     const identity = getConfigIdentity(config);
     layer = existingLayers.find(candidate =>
@@ -274,8 +324,9 @@ export function restoreLayerSwitcherConfig(map, config) {
   const existingLayers = collectExistingLayers(root);
   const hiddenLayers = collectHiddenLayers(root);
   const usedLayers = new Set([root]);
+  const featureProjection = map.getView().getProjection().getCode();
   const restoredLayers = config.layers
-    .map(layer => restoreLayer(layer, existingLayers, usedLayers))
+    .map(layer => restoreLayer(layer, existingLayers, usedLayers, featureProjection))
     .filter(layer => layer !== null);
 
   if (!restoredLayers.includes(dgmGroup)) dgmGroup.getLayers().clear();

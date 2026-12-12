@@ -398,9 +398,13 @@ export function initMapClick(map) {
             clickedFeatureData.objectid ? 'objectid' :
             clickedFeatureData.OBJID ? 'OBJID' :
             clickedFeatureData.objid ? 'objid' :
+            clickedFeatureData.Label ? 'Label' :
+            clickedFeatureData.label ? 'label' :
             clickedFeatureData.ID_con ? 'ID_con' :
             clickedFeatureData.ID ? 'ID' :
-            clickedFeatureData.id ? 'id' : null;
+            clickedFeatureData.id ? 'id' :
+            clickedFeatureData.Name ? 'Name' :
+            clickedFeatureData.name ? 'name' : null;
 
           if (idKey) {
             const featureId = clickedFeatureData[idKey];
@@ -628,6 +632,20 @@ async function askUserToChoose(currentClickResults, coord, map) {
     list.innerHTML = '';
     container.classList.remove('hidden');
 
+    const getFeatureDisplayName = (props, fallback) => {
+      if (props?.Label) return props.Label;
+      if (props?.label) return props.label;
+      if (props?.Name) return props.Name;
+      if (props?.name) return props.name;
+
+      const propKeys = Object.keys(props || {});
+      const foundKey = propKeys.find(key => {
+        const lowerKey = key.toLowerCase();
+        return lowerKey.includes('name') || lowerKey.includes('bezeichnung');
+      });
+      return foundKey && props[foundKey] ? props[foundKey] : fallback;
+    };
+
     Object.keys(currentClickResults).forEach((layerName) => {
       const entry = currentClickResults[layerName];
       
@@ -640,24 +658,7 @@ async function askUserToChoose(currentClickResults, coord, map) {
         entry.data.forEach((bohrung, index) => {
           
           // Namen aus den Attributen dieser spezifischen Bohrung fischen
-          let name = bohrung.LONGNAME || bohrung.ANAME || bohrung.PROJEKT;
-          // 2. Fallback: Wenn oben nichts gefunden wurde (oder '{null}' war), suchen wir dynamisch nach "*name*"
-          if (!name || name === '{null}') {
-            const allKeys = Object.keys(bohrung);
-            
-            // Finde den ersten Schlüssel, der das Wort "name" beinhaltet
-            const dynamicNameKey = allKeys.find(key => key.toLowerCase().includes('name'));
-            
-            // Wenn so ein Schlüssel existiert und einen gültigen Wert hat, nutzen wir ihn
-            if (dynamicNameKey && bohrung[dynamicNameKey] && bohrung[dynamicNameKey] !== '{null}') {
-              name = bohrung[dynamicNameKey];
-            }
-          }
-
-          // 3. Letzter Notnagel: Wenn absolut kein Name auftreibbar ist
-          if (!name || name === '{null}') {
-            name = `Bohrung ${index + 1}`;
-          }
+          let name = getFeatureDisplayName(bohrung, bohrung.LONGNAME || bohrung.ANAME || bohrung.PROJEKT || `Bohrung ${index + 1}`);
           const li = document.createElement('li');
           li.innerHTML = `<strong>${layerName}</strong>: ${name}`;
 
@@ -684,10 +685,10 @@ async function askUserToChoose(currentClickResults, coord, map) {
         entry.data.forEach((item, index) => {
           const li = document.createElement('li');
           const props = item.properties || item;
-          let name = `Objekt ${index + 1}`;
+          let name = getFeatureDisplayName(props, null);
         
           // SONDERFALL: Layer ist "fsk"
-          if (layerName.toLowerCase() === 'fsk') {
+          if (!name && layerName.toLowerCase() === 'fsk') {
             const propKeys = Object.keys(props);
             const gemarkKey  = propKeys.find(key => key.toLowerCase() === 'gemark');
             const flurKey    = propKeys.find(key => key.toLowerCase() === 'flur');
@@ -703,16 +704,8 @@ async function askUserToChoose(currentClickResults, coord, map) {
             name = `${gemark}, Flur ${flur}, ${zaehler}${nenner}`;
           }
           // STANDARD-FALLBACK (andere Vektor- oder WMS-Layer)
-          else {
-            const propKeys = Object.keys(props);
-            const foundKey = propKeys.find(key => {
-              const lowerKey = key.toLowerCase();
-              return lowerKey.includes('name') || lowerKey.includes('bezeichnung');
-            });
-            
-            if (foundKey && props[foundKey]) {
-              name = props[foundKey];
-            }
+          else if (!name) {
+            name = `Objekt ${index + 1}`;
           }
   
           li.innerHTML = `<strong>${layerName}</strong>: ${name}`;
@@ -1638,6 +1631,14 @@ function buildPopupContent(featureOrProps, layerName) {
   const daten = isOlFeature ? featureOrProps.getProperties(): featureOrProps;
   let html = "";
 
+  const getFeatureTitle = (props) => {
+    if (props?.Label) return { key: 'Label', value: props.Label };
+    if (props?.label) return { key: 'label', value: props.label };
+    if (props?.Name) return { key: 'Name', value: props.Name };
+    if (props?.name) return { key: 'name', value: props.name };
+    return null;
+  };
+
   
   // Überschrift
   const normalizedLayerName = layerName.toLowerCase();
@@ -1658,7 +1659,11 @@ function buildPopupContent(featureOrProps, layerName) {
       html += `<strong>Kachel: ${daten.tile_id}</strong><br>`;
     }
   } else {
-    // 1. Priorisierte Suchbegriffe (Wortbestandteile) definieren
+    const exactTitle = getFeatureTitle(daten);
+    if (exactTitle) {
+      html += `<strong>${escapeHtml(exactTitle.key)}: ${escapeHtml(exactTitle.value)}</strong><br>`;
+    } else {
+      // 1. Priorisierte Suchbegriffe (Wortbestandteile) definieren
     const preferredKeys = [
       'name',
       'bezeich', // deckt bezeich, bezeichnung, bezeichnung_neu etc. ab
@@ -1689,6 +1694,7 @@ function buildPopupContent(featureOrProps, layerName) {
     // 4. Titel auslesen oder Fallback nutzen
     const title = dynamicKey ? daten[dynamicKey] : 'Keine Bezeichnung';
     html += `<strong>${dynamicKey ? `${escapeHtml(dynamicKey)}: ` : ''}${escapeHtml(title)}</strong><br>`;
+    }
   }
   // DGM / DOM Link
   const kachelUrl = daten.dgm1 || daten.dom1;

@@ -31,7 +31,8 @@ import { isDgmActive, setDgmActive, disableDgmInteraction  } from './dgmdom.js';
 import { isDomActive, setDomActive, disableDomInteraction  } from './dgmdom.js';
 
 import { layerSwitcher } from '../main.js';
-import SearchPhoton from 'ol-ext/control/SearchPhoton';
+import SearchJSON from 'ol-ext/control/SearchJSON';
+import { transform } from 'ol/proj.js';
 
 import WMSCapabilities from 'ol-ext/control/WMSCapabilities';
 import WMSCapabilitiesFormat from 'ol/format/WMSCapabilities.js';
@@ -654,12 +655,127 @@ export function deactivateTableToggle() {
   }
 }
 
+const GEOAPIFY_API_KEY = (import.meta.env.VITE_GEOAPIFY_API_KEY || '').trim();
+const GEOAPIFY_AUTOCOMPLETE_URL = 'https://api.geoapify.com/v1/geocode/autocomplete';
+const GEOAPIFY_REVERSE_URL = 'https://api.geoapify.com/v1/geocode/reverse';
+
+class SearchGeoapify extends SearchJSON {
+  constructor() {
+    super({
+      className: 'geoapify',
+      url: GEOAPIFY_AUTOCOMPLETE_URL,
+      reverse: true,
+      minLength: 3,
+      maxItems: 10,
+      typing: 800,
+      copy: '<a href="https://www.geoapify.com/" target="_blank" rel="noopener">Powered by Geoapify</a> · &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'
+    });
+
+    this.apiKey = GEOAPIFY_API_KEY;
+    this.missingApiKeyReported = false;
+    this.set('lang', 'de');
+    this.set('position', true);
+  }
+
+  autocomplete(query, callback) {
+    if (!this.apiKey) {
+      if (!this.missingApiKeyReported) {
+        console.error('Geoapify search is disabled. Set VITE_GEOAPIFY_API_KEY before building the app.');
+        this.missingApiKeyReported = true;
+      }
+      callback([]);
+      return false;
+    }
+
+    return super.autocomplete(query, callback);
+  }
+
+  requestData(query) {
+    const data = {
+      text: query,
+      lang: this.get('lang'),
+      limit: this.get('maxItems'),
+      format: 'geojson',
+      apiKey: this.apiKey
+    };
+    const map = this.getMap();
+    const center = map && map.getView().getCenter();
+
+    if (center) {
+      const [lon, lat] = transform(center, map.getView().getProjection(), 'EPSG:4326');
+      data.bias = `proximity:${lon},${lat}`;
+    }
+
+    return data;
+  }
+
+  handleResponse(response) {
+    if (!response || !Array.isArray(response.features)) {
+      throw new Error('Geoapify returned an unexpected autocomplete response.');
+    }
+
+    return response.features.map((feature) => ({
+      ...feature,
+      properties: {
+        ...feature.properties,
+        type: feature.properties?.result_type || feature.properties?.type
+      }
+    }));
+  }
+
+  getTitle(feature) {
+    const properties = feature.properties || {};
+    const title = properties.formatted
+      || [properties.name, properties.street, properties.housenumber, properties.postcode, properties.city, properties.country]
+        .filter(Boolean)
+        .join(', ');
+    const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+    return String(title).replace(/[&<>"']/g, (character) => htmlEntities[character]);
+  }
+
+  select(feature, reverse, coordinate, options) {
+    const map = this.getMap();
+    const projectedCoordinate = transform(
+      feature.geometry.coordinates,
+      'EPSG:4326',
+      map.getView().getProjection()
+    );
+
+    super.select(feature, reverse, projectedCoordinate, options);
+  }
+
+  reverseGeocode(coordinate, callback) {
+    if (!this.apiKey) {
+      if (!this.missingApiKeyReported) {
+        console.error('Geoapify reverse search is disabled. Set VITE_GEOAPIFY_API_KEY before building the app.');
+        this.missingApiKeyReported = true;
+      }
+      return;
+    }
+
+    const map = this.getMap();
+    const [lon, lat] = transform(coordinate, map.getView().getProjection(), 'EPSG:4326');
+    this.ajax(GEOAPIFY_REVERSE_URL, {
+      lat,
+      lon,
+      limit: 1,
+      lang: this.get('lang'),
+      format: 'geojson',
+      apiKey: this.apiKey
+    }, (response) => {
+      const features = this.handleResponse(response);
+      if (callback) {
+        callback.call(this, features);
+      } else {
+        this._handleSelect(features[0], true);
+      }
+    });
+  }
+}
+
 export function searchPlaceControlFunc() {
-  let searchPlaceControl = new SearchPhoton({
-  reverse: true,
-  position: true	
-  });
-  return searchPlaceControl;
+  return new SearchGeoapify();
 }
 
 //Print
